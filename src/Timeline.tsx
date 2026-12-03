@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { COLORS, FONT, type Lane, type LaneView } from "./lanes.js";
 import type { Timeline as TL } from "./store.js";
 
@@ -10,24 +10,51 @@ export interface TimelineProps {
   /** the readout's first line for a time (e.g. "tick 120 · 1:12.00"); defaults to format(t) */
   title?(t: number): string;
   label?: string;
+  /** the ruler's step for `raw` units between labels about 90 px apart (default: niceStep). Open transmission counts
+   *  beats and bars, doubling, instead of 1, 2, 5, 10 */
+  grid?(raw: number): number;
 }
 
 const RULER = 24;
 const LABELS = 116;
 
-/** A canvas the size of its box at the device's pixel ratio, drawn by `draw` whenever asked. */
-function useCanvas(width: number, height: number) {
-  const ref = useRef<HTMLCanvasElement>(null);
+/** A canvas's box at its css size, and its pixels at the device's pixel ratio once it's `live` (a lane off screen
+ *  keeps its place in the layout but holds no pixels until it's first seen). */
+function useSize(ref: RefObject<HTMLCanvasElement | null>, width: number, height: number, live = true) {
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
   useLayoutEffect(() => {
     const c = ref.current;
     if (!c) return;
-    c.width = Math.max(1, Math.round(width * dpr));
-    c.height = Math.max(1, Math.round(height * dpr));
     c.style.width = width + "px";
     c.style.height = height + "px";
-  }, [width, height, dpr]);
-  return { ref, dpr };
+    if (live) {
+      c.width = Math.max(1, Math.round(width * dpr));
+      c.height = Math.max(1, Math.round(height * dpr));
+    } else if (c.width === 300 && c.height === 150) {
+      c.width = c.height = 1; // (a fresh canvas's own 300 × 150, given up until it's needed)
+    }
+  }, [ref, width, height, dpr, live]);
+  return dpr;
+}
+
+/** A canvas the size of its box at the device's pixel ratio, drawn by `draw` whenever asked. */
+function useCanvas(width: number, height: number) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  return { ref, dpr: useSize(ref, width, height) };
+}
+
+/** Whether an element is on screen or near it (within `margin`), by IntersectionObserver, which sees through every
+ *  scrolling box it sits in. Always, where there's none (jsdom). */
+function useOnScreen(ref: RefObject<Element | null>, margin = "400px") {
+  const [on, setOn] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((es) => setOn(es[es.length - 1].isIntersecting), { rootMargin: `${margin} 0px` });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [ref, margin]);
+  return on;
 }
 
 function viewOf(tl: TL, w: number, h: number, dpr: number): LaneView {
@@ -36,13 +63,16 @@ function viewOf(tl: TL, w: number, h: number, dpr: number): LaneView {
   return { from, to, w, h, dpr, upp: span / Math.max(1, w), x: (t: number) => ((t - from) / span) * w };
 }
 
-/** One lane's canvas: redrawn when the view moves or the size changes, never by React for the playhead. */
+/** One lane's canvas: redrawn when the view moves or the size changes, never by React for the playhead; and only while
+ *  it's on screen, so a timeline of hundreds of lanes costs what the few in view cost. */
 function LaneCanvas({ tl, lane, width }: { tl: TL; lane: Lane; width: number }) {
-  const { ref, dpr } = useCanvas(width, lane.height);
+  const ref = useRef<HTMLCanvasElement>(null);
+  const on = useOnScreen(ref);
+  const dpr = useSize(ref, width, lane.height, on);
   useEffect(() => {
     const c = ref.current;
     const ctx = c?.getContext("2d");
-    if (!c || !ctx) return;
+    if (!on || !c || !ctx) return;
     let drawn = "";
     const draw = () => {
       const { from, to } = tl.get();
@@ -55,12 +85,12 @@ function LaneCanvas({ tl, lane, width }: { tl: TL; lane: Lane; width: number }) 
     };
     draw();
     return tl.subscribe(draw);
-  }, [tl, lane, width, dpr, ref]);
+  }, [tl, lane, width, dpr, ref, on]);
   return <canvas ref={ref} className="tl-lane" data-lane={lane.id} />;
 }
 
 /** The ruler: nice steps for the zoom, labelled by `format`. */
-function Ruler({ tl, width, format }: { tl: TL; width: number; format: (t: number) => string }) {
+function Ruler({ tl, width, format, grid = niceStep }: { tl: TL; width: number; format: (t: number) => string; grid?: (raw: number) => number }) {
   const { ref, dpr } = useCanvas(width, RULER);
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
@@ -76,7 +106,7 @@ function Ruler({ tl, width, format }: { tl: TL; width: number; format: (t: numbe
       ctx.clearRect(0, 0, width, RULER);
       ctx.font = FONT;
       ctx.textBaseline = "top";
-      const step = niceStep((to - from) / Math.max(1, width / 90));
+      const step = grid((to - from) / Math.max(1, width / 90));
       for (let t = Math.ceil(from / step) * step; t <= to; t += step) {
         const x = Math.round(v.x(t));
         ctx.fillStyle = COLORS.rule;
@@ -87,7 +117,7 @@ function Ruler({ tl, width, format }: { tl: TL; width: number; format: (t: numbe
     };
     draw();
     return tl.subscribe(draw);
-  }, [tl, width, dpr, format, ref]);
+  }, [tl, width, dpr, format, grid, ref]);
   return <canvas ref={ref} className="tl-ruler" aria-hidden="true" />;
 }
 
@@ -101,7 +131,7 @@ export function niceStep(raw: number): number {
  * A timeline: the ruler, a label column and the lanes, with one overlay for the playhead, the pointer and the
  * selection. Click or drag to move the playhead, shift-drag to select a stretch, the wheel to zoom (shift: to pan).
  */
-export function Timeline({ tl, lanes, format, title, label = "timeline" }: TimelineProps) {
+export function Timeline({ tl, lanes, format, title, label = "timeline", grid }: TimelineProps) {
   const box = useRef<HTMLDivElement>(null);
   const tip = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(800);
@@ -124,23 +154,30 @@ export function Timeline({ tl, lanes, format, title, label = "timeline" }: Timel
     if (!ctx) return;
     const H = total + RULER;
     const dpr = overlay.dpr;
+    // the columns drawn last time: only they are cleared, not a canvas the height of every lane, each frame
+    let dirty: [number, number][] = [[0, width]];
     const draw = () => {
       const s = tl.get();
       const v = viewOf(tl, width, H, dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, width, H);
+      for (const [a, b] of dirty) ctx.clearRect(a - 1, 0, b - a + 2, H);
+      dirty = [];
       if (s.sel) {
-        const a = v.x(Math.min(...s.sel)),
-          b = v.x(Math.max(...s.sel) + 1);
+        const a = Math.max(-1, v.x(Math.min(...s.sel))),
+          b = Math.min(width + 1, v.x(Math.max(...s.sel) + 1));
         ctx.fillStyle = "rgba(4,148,170,0.18)";
         ctx.fillRect(a, 0, b - a, H);
+        dirty.push([Math.floor(a), Math.ceil(b)]);
       }
       if (s.hover != null) {
+        const hx = Math.round(v.x(Math.floor(s.hover)));
         ctx.fillStyle = "rgba(255,255,255,0.35)";
-        ctx.fillRect(Math.round(v.x(Math.floor(s.hover))), RULER, 1, H - RULER);
+        ctx.fillRect(hx, RULER, 1, H - RULER);
+        dirty.push([hx, hx + 1]);
       }
       const x = Math.round(v.x(s.t));
       if (x >= -2 && x <= width + 2) {
+        dirty.push([x - 7, x + 7]);
         ctx.fillStyle = COLORS.lime;
         ctx.fillRect(x - 1, 0, 2, H);
         ctx.beginPath();
@@ -268,10 +305,10 @@ export function Timeline({ tl, lanes, format, title, label = "timeline" }: Timel
     <div className="tl" ref={box} role="group" aria-label={label}>
       <div className="tl-grid" style={{ gridTemplateColumns: `${LABELS}px ${width}px` }}>
         <div className="tl-corner" />
-        <Ruler tl={tl} width={width} format={format} />
+        <Ruler tl={tl} width={width} format={format} grid={grid} />
         <div className="tl-labels">
           {lanes.map((l) => (
-            <div key={l.id} className="tl-label" style={{ height: l.height }} title={l.label}>
+            <div key={l.id} className="tl-label" style={{ height: l.height, boxShadow: l.swatch ? `inset 3px 0 0 ${l.swatch}` : undefined }} title={l.label}>
               {l.label}
             </div>
           ))}

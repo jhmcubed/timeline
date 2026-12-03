@@ -69,3 +69,55 @@ describe("the timeline", () => {
   });
 });
 
+
+describe("many lanes, and a ruler of one's own", () => {
+  it("counts the ruler in the grid's steps", () => {
+    const tl = createTimeline(384 * 16);
+    const format = vi.fn((t: number) => `bar ${t / 384 + 1}`);
+    render(<Timeline tl={tl} lanes={[]} format={format} grid={(raw) => 384 * 2 ** Math.max(0, Math.ceil(Math.log2(raw / 384)))} />);
+    const labelled = format.mock.calls.map(([t]) => t);
+    expect(labelled.length).toBeGreaterThan(1);
+    expect(labelled.every((t) => t % 384 === 0)).toBe(true);
+  });
+
+  it("draws a lane only while it's on screen, and the view it missed once it's back", () => {
+    const seen = new Map<Element, (es: { isIntersecting: boolean }[]) => void>();
+    globalThis.IntersectionObserver = class {
+      constructor(private fn: (es: { isIntersecting: boolean }[]) => void) {}
+      observe(el: Element) {
+        seen.set(el, this.fn);
+      }
+      disconnect() {}
+    } as never;
+    try {
+      const tl = createTimeline(500);
+      const near = vi.fn(), far = vi.fn();
+      const { container } = render(
+        <Timeline tl={tl} lanes={[{ id: "near", label: "near", height: 20, draw: near }, { id: "far", label: "far", height: 20, draw: far }]} format={String} />,
+      );
+      const [a, b] = [...container.querySelectorAll<HTMLCanvasElement>(".tl-lane")];
+      expect(near).not.toHaveBeenCalled(); // nothing until the observer says
+      act(() => seen.get(a)!([{ isIntersecting: true }]));
+      act(() => seen.get(b)!([{ isIntersecting: false }]));
+      expect(near).toHaveBeenCalledTimes(1);
+      expect(far).not.toHaveBeenCalled();
+      expect([b.width, b.height, b.style.height]).toEqual([1, 1, "20px"]); // its place kept, no pixels held
+
+      act(() => tl.zoom(0.5, 250));
+      expect(near).toHaveBeenCalledTimes(2);
+      expect(far).not.toHaveBeenCalled();
+      act(() => seen.get(b)!([{ isIntersecting: true }]));
+      expect(far).toHaveBeenCalledTimes(1);
+      expect(far.mock.calls[0][1]).toMatchObject({ from: tl.get().from, to: tl.get().to });
+    } finally {
+      delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
+    }
+  });
+
+  it("shows a lane's colour at its label", () => {
+    const tl = createTimeline(500);
+    const { getByTitle } = render(<Timeline tl={tl} lanes={[{ id: "a", label: "Track 1", height: 20, swatch: "rgb(200, 40, 40)", draw: () => {} }]} format={String} />);
+    expect(getByTitle("Track 1").style.boxShadow).toMatch(/inset/);
+    expect(getByTitle("Track 1").style.boxShadow).toContain("rgb(200, 40, 40)");
+  });
+});

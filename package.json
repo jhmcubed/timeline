@@ -1,6 +1,6 @@
 {
   "name": "@jhmcubed/timeline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A timeline for React: one store for the playhead and the view, canvas lanes, zoom, pan and keys. It knows nothing about what's on it.",
   "license": "MIT",
   "type": "module",

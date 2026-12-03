@@ -23,6 +23,8 @@ export interface Lane {
   label: string;
   /** css pixels */
   height: number;
+  /** a colour shown at the label's edge (a playlist track's, an insert's) */
+  swatch?: string;
   draw(ctx: CanvasRenderingContext2D, v: LaneView): void;
   /** what this lane says at time t (the readout under the pointer), or null */
   describe?(t: number): string | null;
