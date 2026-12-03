@@ -1,0 +1,46 @@
+{
+  "name": "@jhmcubed/timeline",
+  "version": "0.1.0",
+  "description": "A timeline for React: one store for the playhead and the view, canvas lanes, zoom, pan and keys. It knows nothing about what's on it.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jhmcubed/timeline.git"
+  },
+  "exports": {
+    "./store": { "types": "./dist/store.d.ts", "default": "./dist/store.js" },
+    "./keys": { "types": "./dist/keys.d.ts", "default": "./dist/keys.js" },
+    "./lanes": { "types": "./dist/lanes.d.ts", "default": "./dist/lanes.js" },
+    "./warp": { "types": "./dist/warp.d.ts", "default": "./dist/warp.js" },
+    "./Timeline": { "types": "./dist/Timeline.d.ts", "default": "./dist/Timeline.js" },
+    "./VirtualList": { "types": "./dist/VirtualList.d.ts", "default": "./dist/VirtualList.js" }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
